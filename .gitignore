@@ -1,0 +1,27 @@
+# ---- 个人数据：账单、截图、导出的账本与模型，绝对不要提交 ----
+data/
+
+# ---- 个人配置：含真实商户规则。首次运行会自动从 config.example.json 生成 ----
+config.json
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- 编辑器 / 操作系统 ----
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
