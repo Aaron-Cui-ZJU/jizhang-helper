@@ -170,12 +170,38 @@ def collect_history(cfg) -> dict:
     return {"cats": cats, "subs": subs, "accounts": accounts, "files": files}
 
 
+def _apply_pinned(cfg, new_categories: list, new_sub_map: dict) -> list:
+    """Re-add ``pinned_subcategories`` that the ledger has never used.
+
+    Entries look like ``"居家物业/娃"``. The category is created when the ledger
+    has no record of it, so hand-added subcategories survive a sync.
+    Returns the entries that had to be re-added.
+    """
+    kept = []
+    for item in cfg.get("pinned_subcategories") or []:
+        text = str(item or "").strip()
+        if "/" not in text:
+            continue
+        cat, _, sub = text.partition("/")
+        cat, sub = cat.strip(), sub.strip()
+        if not cat or not sub:
+            continue
+        if cat not in new_categories:
+            new_categories.append(cat)
+        subs = new_sub_map.setdefault(cat, [])
+        if sub not in subs:
+            subs.append(sub)
+            kept.append(f"{cat}/{sub}")
+    return kept
+
+
 def sync_config(cfg, config_path, dry_run: bool = False) -> bool:
     """把账本里的真实分类写回 config.json。
 
     - categories：账本里实际用过的分类，按使用频次降序排列
     - subcategory_map：{分类: [该分类的全部子分类, ...]}，按使用频次排序，
       第一个是最常用的（确认环节的默认值）
+    - pinned_subcategories：手动加的分类/子分类，账本里还没用过也不会被同步删掉
     - account_map 不自动改，只对照账本里的真实账户提示核对
     """
     data = collect_history(cfg)
@@ -199,12 +225,16 @@ def sync_config(cfg, config_path, dry_run: bool = False) -> bool:
             old = old_sub_map.get(cat, "")
             new_sub_map[cat] = [old] if old else []
 
+    pinned_kept = _apply_pinned(cfg, new_categories, new_sub_map)
+
     total = sum(cats.values())
     print(f"账本共 {total} 条记录，发现 {len(new_categories)} 个分类（按使用频次排序）：")
     for cat in new_categories:
         subs = new_sub_map.get(cat, [])
         suffix = f" → {'、'.join(subs)}" if subs else ""
-        print(f"  {cat}（{cats[cat]} 笔）{suffix}")
+        print(f"  {cat}（{cats.get(cat, 0)} 笔）{suffix}")
+    if pinned_kept:
+        print(f"手动保留（账本里还没用过）：{'、'.join(pinned_kept)}")
 
     added = [c for c in new_categories if c not in old_categories]
     removed = [c for c in old_categories if c not in new_categories]
@@ -224,10 +254,12 @@ def sync_config(cfg, config_path, dry_run: bool = False) -> bool:
             for k, v in sorted(bad_acc.items()):
                 print(f"  {k} → {v}")
 
-    # 规则目标可以是分类名，也可以是子分类名（命中时反查父分类）
+    # 规则目标可以是分类名、子分类名，也可以是「分类/子分类」
     all_subs = {s for subs in new_sub_map.values() for s in subs}
+    paths = {f"{c}/{s}" for c, subs in new_sub_map.items() for s in subs}
+    valid_targets = set(new_categories) | all_subs | paths
     bad_rules = {k: v for k, v in (cfg.get("manual_rules") or {}).items()
-                 if v not in new_categories and v not in all_subs}
+                 if v not in valid_targets}
     if bad_rules:
         print("注意：manual_rules 里以下规则的目标既不是分类、也不是任意子分类，建议调整：")
         for k, v in sorted(bad_rules.items()):

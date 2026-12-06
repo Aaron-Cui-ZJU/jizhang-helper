@@ -33,6 +33,9 @@ DEFAULTS = {
         "银行卡": "储蓄卡", "信用卡": "信用卡",
     },
     "default_account": "现金",
+    "export_format": "csv",           # csv（ezBookkeeping，默认）/ xls（随手记）/ both
+    "ezbookkeeping": {"currency": "CNY", "timezone": "+08:00"},
+    "pinned_subcategories": [],        # 手动加的子分类（"分类/子分类"），sync 不会删
     "history_csv_mapping": {
         "随手记": {"category": "分类", "merchant": ["商家", "明细", "备注"],
                    "type": "类型", "amount": "金额", "date": "记账日期"}

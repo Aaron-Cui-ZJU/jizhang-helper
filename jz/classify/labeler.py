@@ -85,7 +85,14 @@ def classify_bills(bills: list, model: dict, manual_rules: dict,
         for kw, target in rules.items():
             if kw in text:
                 pred, conf, kws = target, 0.99, [kw]
-                if target in sub_to_cat:
+                if "/" in target:
+                    cat, _, sub = target.partition("/")
+                    cat, sub = cat.strip(), sub.strip()
+                    if sub in (subcategory_map or {}).get(cat, []):
+                        pred, pred_sub = cat, sub
+                    else:
+                        pred = cat
+                elif target in sub_to_cat:
                     pred = sub_to_cat[target]
                     pred_sub = target
                 break

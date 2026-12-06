@@ -91,6 +91,37 @@ class TestSync(unittest.TestCase):
         self.assertEqual(raw["account_map"]["零钱"], "不存在的账户")
         self.assertEqual(raw["manual_rules"]["京东"], "购物")
 
+    def _set_pinned(self, items):
+        raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        raw["pinned_subcategories"] = items
+        self.cfg_path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+    def test_pinned_subcategory_survives_sync(self):
+        self._set_pinned(["购物/母婴用品"])          # 账本里既没用过购物，也没用过母婴用品
+        self.assertTrue(sync_config(self._cfg(), self.cfg_path))
+        raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        self.assertIn("购物", raw["categories"])
+        self.assertIn("母婴用品", raw["subcategory_map"]["购物"])
+
+    def test_pinned_existing_subcategory_not_duplicated(self):
+        self._set_pinned(["餐饮/早午晚餐"])
+        self.assertTrue(sync_config(self._cfg(), self.cfg_path))
+        raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["subcategory_map"]["餐饮"].count("早午晚餐"), 1)
+
+    def test_path_style_rule_target_not_warned(self):
+        import contextlib
+        import io
+        raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        raw["manual_rules"] = {"美团": "餐饮/早午晚餐", "神秘商户": "不存在的分类"}
+        self.cfg_path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sync_config(self._cfg(), self.cfg_path, dry_run=True)
+        out = buf.getvalue()
+        self.assertIn("神秘商户", out)
+        self.assertNotIn("美团", out)
+
     def test_dry_run_no_write(self):
         before = self.cfg_path.read_text(encoding="utf-8")
         self.assertTrue(sync_config(self._cfg(), self.cfg_path, dry_run=True))
