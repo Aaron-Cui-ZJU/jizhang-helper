@@ -18,7 +18,7 @@ from jz.fetch.base import fetch_all
 from jz.learn.trainer import train
 from jz.classify.labeler import classify_bills
 from jz.confirm.reviewer import review
-from jz.target.xls_export import export_by_month
+from jz.target.exporter import export_by_month
 from jz.sync.syncer import sync_config
 
 
