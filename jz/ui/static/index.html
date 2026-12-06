@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>记账助手</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script>
+    (function () {
+      try {
+        if (window.localStorage.getItem("jz.theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (error) {
+        /* Ignore storage access failures. */
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="icon.svg" alt="" width="34" height="34">
+        <div class="brand-text">
+          <h1>记账助手</h1>
+          <p class="subtitle">支付宝 / 微信 / 亲情付 账单 → 随手记</p>
+        </div>
+      </div>
+      <div class="topbar-side">
+        <div class="status-chips" aria-label="当前状态" aria-live="polite">
+          <span class="chip chip-pending">待确认 <b id="chip-pending">0</b></span>
+          <span class="chip chip-done">已确认 <b id="chip-done">0</b></span>
+          <span class="chip chip-skipped">跳过 <b id="chip-skipped">0</b></span>
+          <span class="chip chip-months">月份 <b id="chip-months">—</b></span>
+          <span class="chip chip-inbox">收件箱 <b id="chip-inbox">0 个文件</b></span>
+        </div>
+        <button id="btn-theme" class="btn btn-quiet btn-theme" type="button" aria-label="切换到暗色模式" title="切换到暗色模式">☾</button>
+        <button id="btn-refresh" class="btn btn-quiet" type="button">刷新</button>
+        <button id="btn-shutdown" class="btn btn-quiet" type="button">退出服务</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar" aria-label="操作面板">
+        <section class="card panel">
+          <h2>导入账单</h2>
+          <button id="btn-pick-files" class="btn btn-secondary btn-block btn-wrap" type="button">选择文件导入（支付宝 / 微信 / 亲情付）</button>
+          <input id="file-input" type="file" multiple accept=".csv,.txt,.zip,.xlsx,.jpg,.jpeg,.png" hidden>
+          <p class="hint">文件会放进 data/inbox，之后点「解析账单」</p>
+        </section>
+
+        <section class="card panel">
+          <h2>月份筛选</h2>
+          <label class="visually-hidden" for="month-filter">月份筛选</label>
+          <input id="month-filter" class="input" type="text" inputmode="numeric" autocomplete="off" placeholder="留空 = 全部；如 2026-06,2026-07">
+          <p class="hint" id="month-hint"></p>
+        </section>
+
+        <section class="card panel">
+          <h2>常用功能</h2>
+          <div class="action-grid">
+            <button class="btn btn-primary span-2" type="button" data-cmd="all">一键处理（解析+学习+建议）</button>
+            <button class="btn" type="button" data-cmd="fetch">解析账单</button>
+            <button class="btn" type="button" data-cmd="learn">训练模型</button>
+            <button class="btn" type="button" data-cmd="classify">生成建议</button>
+            <button id="btn-start" class="btn btn-secondary" type="button">开始确认</button>
+            <button id="btn-accept-all" class="btn span-2" type="button">接受所有非空建议</button>
+            <button id="btn-clear-pending" class="btn btn-quiet span-2" type="button">清空待确认</button>
+            <button class="btn btn-secondary" type="button" data-cmd="export">导出 CSV</button>
+            <button class="btn" type="button" data-cmd="sync">同步分类</button>
+            <button class="btn btn-quiet span-2" type="button" data-cmd="sync_dry">预览同步</button>
+          </div>
+        </section>
+
+        <section class="card panel panel-exports">
+          <h2>最近导出</h2>
+          <ul id="export-list" class="export-list">
+            <li class="export-empty">还没有导出文件</li>
+          </ul>
+          <button id="btn-open-folder" class="btn btn-quiet btn-block" type="button">打开导出文件夹</button>
+        </section>
+      </aside>
+
+      <section class="main-col" aria-label="主区域">
+        <section id="view-idle" class="view" aria-label="操作说明">
+          <section class="card intro-card">
+            <div class="intro-head">
+              <h2>操作说明</h2>
+              <p class="intro-lead">四步完成：导入账单 → 生成建议 → 逐笔确认 → 导出账单文件。</p>
+            </div>
+            <ol class="steps">
+              <li>
+                <span class="step-no" aria-hidden="true">1</span>
+                <div>
+                  <b>导入账单</b>
+                  <p>选择文件，或把支付宝 / 微信 / 亲情付文件放进收件箱。</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-no" aria-hidden="true">2</span>
+                <div>
+                  <b>生成建议</b>
+                  <p>解析账单、训练模型，再生成每一笔的建议分类。</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-no" aria-hidden="true">3</span>
+                <div>
+                  <b>逐笔确认</b>
+                  <p>接受建议，或从「最近使用」里点一个常用分类。</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-no" aria-hidden="true">4</span>
+                <div>
+                  <b>导出账单</b>
+                  <p>按月生成随手记可导入的 .xls 文件。</p>
+                </div>
+              </li>
+            </ol>
+            <div class="idle-summary" id="idle-summary" hidden>
+              <div>
+                <span class="summary-label">当前进度</span>
+                <p class="summary-text" id="idle-summary-text">共 0 笔，已确认 0 笔</p>
+              </div>
+              <button id="btn-start-big" class="btn btn-primary btn-lg" type="button">开始确认</button>
+            </div>
+            <p class="hint idle-empty" id="idle-empty">还没有账单数据，先导入文件并点「解析账单」。</p>
+          </section>
+        </section>
+
+        <section id="view-confirm" class="view" aria-label="逐笔确认" hidden>
+          <div class="progress-wrap" aria-live="polite">
+            <div class="progress-row">
+              <span class="progress-text">第 <b id="progress-current">1</b> / <span id="progress-total">0</span> 笔</span>
+              <span class="progress-sub" id="progress-sub"></span>
+            </div>
+            <div class="progress-track" id="progress-track" role="progressbar" aria-label="确认进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="progress-bar" id="progress-bar"></div>
+            </div>
+          </div>
+
+          <article class="card bill-card">
+            <div class="bill-top">
+              <div class="bill-when">
+                <span id="bill-time">—</span>
+                <span class="dot" aria-hidden="true">·</span>
+                <span id="bill-month">—</span>
+              </div>
+              <span id="bill-type" class="tag tag-expense">—</span>
+            </div>
+
+            <div class="bill-main">
+              <div class="bill-amount" id="bill-amount">¥0.00</div>
+              <div class="bill-identity">
+                <h3 class="bill-merchant" id="bill-merchant">—</h3>
+                <p class="bill-desc" id="bill-desc">—</p>
+              </div>
+            </div>
+
+            <div class="bill-facts">
+              <span class="fact">支付方式 <b id="bill-pay">—</b></span>
+              <span class="source-badge" id="bill-source">—</span>
+            </div>
+
+            <div class="suggest" id="suggest-box">
+              <div class="suggest-main">
+                <span class="suggest-tag">建议：</span>
+                <span class="suggest-text" id="suggest-text">—</span>
+                <span class="confidence" id="suggest-confidence">—</span>
+              </div>
+              <span class="reason-badge" id="suggest-reason" hidden></span>
+            </div>
+
+            <div class="bill-cta">
+              <button id="btn-accept" class="btn btn-primary btn-lg" type="button">接受建议</button>
+              <span class="kbd-hint">回车键同样可以接受</span>
+            </div>
+          </article>
+
+          <section class="card usage-card">
+            <div class="section-head">
+              <div>
+                <h2>最近使用（最多 10 个）</h2>
+                <p class="hint">使用超过 5 次的常驻（★）</p>
+              </div>
+            </div>
+            <div id="usage-chips" class="usage-chips"></div>
+          </section>
+
+          <section class="card manual-card">
+            <div class="section-head">
+              <div>
+                <h2>手动选择</h2>
+                <p class="hint">切换分类后，子分类会自动刷新。</p>
+              </div>
+            </div>
+            <div class="select-grid">
+              <label class="field" for="sel-category">
+                <span>分类</span>
+                <select id="sel-category"></select>
+              </label>
+              <label class="field" for="sel-subcategory">
+                <span>子分类</span>
+                <select id="sel-subcategory" disabled></select>
+              </label>
+              <label class="field" for="sel-account">
+                <span>账户</span>
+                <select id="sel-account"></select>
+              </label>
+              <button id="btn-confirm-manual" class="btn btn-primary" type="button">确认这笔</button>
+            </div>
+          </section>
+
+          <div class="secondary-actions">
+            <button id="btn-skip" class="btn" type="button">跳过 <kbd>S</kbd></button>
+            <button id="btn-undo" class="btn" type="button">上一笔 <kbd>U</kbd></button>
+            <button id="btn-accept-rest" class="btn" type="button">接受所有非空建议</button>
+            <button id="btn-pause" class="btn btn-quiet" type="button">暂停并返回</button>
+          </div>
+          <p class="keyboard-note">快捷键：Enter 接受建议 · S 跳过 · U 上一笔（输入框 / 下拉框内不触发）</p>
+        </section>
+
+        <section id="view-done" class="card done-card" aria-label="完成" hidden>
+          <div class="done-mark" aria-hidden="true">✓</div>
+          <h2>全部确认完成</h2>
+          <p class="done-summary" id="done-summary"></p>
+          <div class="done-actions">
+            <button class="btn btn-primary" type="button" data-cmd="export">导出 CSV</button>
+            <button class="btn" type="button" id="btn-done-back">返回</button>
+          </div>
+        </section>
+
+        <section class="card log-card" aria-label="日志面板">
+          <div class="log-bar">
+            <h2>日志</h2>
+            <button id="btn-clear-log" class="log-clear" type="button">清空</button>
+          </div>
+          <div id="log" class="log" aria-live="polite"></div>
+        </section>
+      </section>
+    </main>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+  </div>
+</body>
+</html>
