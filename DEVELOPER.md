@@ -10,7 +10,7 @@
 从 `data/inbox` 读支付宝/微信导出文件（自动解码、OCR 亲情卡截图、按「时间+商户+说明+金额」去重）→
 `fetch` 规范化成统一 `Bill` → `learn` 从 `data/history` 历史账本学出分类模型 →
 `classify` 给每笔记「建议分类/子分类」（手工规则优先，其次模型）→ `review` 逐笔人工确认 →
-`export` 按月导出随手记可导入的 `suishouji_YYYYMM.xls`（列与根目录 `template.xls` 一致）。
+`export` 按月导出 `export_format` 指定的格式：默认 ezBookkeeping 可导入的 `ezbookkeeping_YYYYMM.csv`，也可切成随手记 `suishouji_YYYYMM.xls`（列与根目录 `template.xls` 一致）。
 
 入口只有 `run.py`，阶段可整体跑（`all`）也可分步跑（`fetch/learn/classify/review/sync`）。
 
@@ -21,6 +21,8 @@
 ```
 F:\Project\记账\
 ├── run.py              入口：argparse 分发 6 个子命令；缺 config.json 时从示例自动生成
+├── gui.py              图形界面入口：启动本地 HTTP 服务并打开浏览器（python gui.py）
+├── gui.bat             Windows 双击启动图形界面
 ├── config.json         本地核心配置（分类/子分类/账户/手工规则/导出列）——已 .gitignore
 ├── config.example.json 脱敏示例配置，首次运行自动复制成 config.json
 ├── template.xls        随手记导入模板（列顺序/格式的唯一基准）
@@ -46,7 +48,13 @@ F:\Project\记账\
 │   ├── sync\
 │   │   └── syncer.py   从随手记导出的账本回写 config.json 分类
 │   ├── target\
-│   │   └── xls_export.py 按月导出 .xls（xlwt），含日期规范与子分类修复
+│   │   ├── xls_export.py 按月导出随手记 .xls（xlwt），含日期规范与子分类修复
+│   │   ├── ezbookkeeping_export.py 按月导出 ezBookkeeping 14 列 CSV
+│   │   └── exporter.py 按 config.export_format 选择导出哪种格式
+│   ├── ui\
+│   │   ├── server.py   本地 HTTP JSON API（仅标准库）+ 静态文件服务
+│   │   ├── usage.py    最近使用分类排行（confirmed.csv → 10 个快捷选项）
+│   │   └── static\     index.html / style.css / app.js（原生 JS，无外部依赖）
 │   └── util\
 │       └── text.py     clean / ngrams / to_amount / month_of 等小工具
 ├── data\
@@ -112,7 +120,7 @@ F:\Project\记账\
 - 表头多格式兼容；**退款行**（金额为负 + 状态含「退款」）转成收入。
 
 ### 4.4 亲情卡 OCR（`family_card.py`）
-- `is_family_card_image`：文件名含「亲情」+ 图片后缀。
+- `is_family_card_image`：收件箱里所有图片（jpg/png 等）都按亲情卡截图处理，不要求文件名含「亲情」。
 - `_ocr_lines`：先把宽图缩到 `_MAX_WIDTH=960`（坐标按比例还原），再按 `_SLICE_HEIGHT=3200`、`_SLICE_OVERLAP=100` 切片，RapidOCR(`use_cls=False`，线程限制)，位置分桶(20px)去重。**切片尽量大是为了减少「每片一次检测」的固定开销**（检测模型是主要耗时；切片太碎会慢很多）。
 - **缓存**：`ocr_cache/ocr_{stem}_{md5(文件名|size|mtime_ns)}.json`，图片不变走缓存（秒级）；只用文件名不用目录，文件在 `inbox` 与 `inbox/done` 之间移动缓存仍有效。
 - `parse_family_card_lines`：以「MM月DD日HH:MM」为锚点，把上一锚点到当前锚点之间区域归为一笔；金额右对齐优先取 `x>900` 的；识别「全额退款」与「退款 X 元」；商家名做噪音过滤和子串去重。
@@ -136,16 +144,25 @@ F:\Project\记账\
 - `_account`：`account_map[pay_method]`，缺省 `default_account`。
 - `append_confirmed`：确认结果**去重后追加**到 `data/history/confirmed.csv`（UTF-8 BOM），含 `chosen`+`chosen_sub`，是训练样本的主要来源。
 
-### 4.8 导出（`target/xls_export.py`）
-- `export_by_month`：按月分组 → `suishouji_YYYYMM.xls`（`write_xls` 用 xlwt，工作表名「支出」）。
+### 4.8 导出（`target/`）
+- `exporter.export_by_month`：入口，按 `config.export_format`（默认 csv，可选 xls/both）调用下面两种导出。
+- `xls_export.export_by_month`：按月分组 → `suishouji_YYYYMM.xls`（`write_xls` 用 xlwt，工作表名「支出」）。
+- `ezbookkeeping_export.export_by_month`：按月分组 → `ezbookkeeping_YYYYMM.csv`，14 列固定表头（Time/Timezone/Type/Category/Sub Category/Account/Account Currency/Amount/…/Description），UTF-8 无 BOM、LF 换行；ezBookkeeping 按逗号直接切字段，所以字段里的逗号和换行会先被替换掉。
 - `_norm_datetime`：把 `YYYY-MM-DD` / `YYYY-MM-DD HH:MM` 补成 `YYYY-MM-DD HH:MM:SS`（**随手记要求精确到秒，少了会整份拒收**）。
 - `build_rows`：跳过未确认/跳过/金额 0；**子分类修复**——若子分类不属于该一级分类，自动改成该分类第一个子分类并打印提示（防止一行非法导致整份失败）。
 
 ### 4.9 同步分类（`syncer.py`）
-`sync_config` 扫描 `data/history` 里的随手记账本（支持 xlsx/csv/txt/zip），把实际用过的分类按频次回写 `config.json` 的 `categories` 和 `subcategory_map`（第一个=默认子分类）；`account_map` 不动但提示核对；校验规则目标是否为已知分类/子分类。
+`sync_config` 扫描 `data/history` 里的随手记账本（支持 xlsx/csv/txt/zip），把实际用过的分类按频次回写 `config.json` 的 `categories` 和 `subcategory_map`（第一个=默认子分类）；`account_map` 不动但提示核对；规则目标写成「分类/子分类」也算合法；`pinned_subcategories` 里列出的「分类/子分类」即使账本里没用过也会被保留（分类不存在时会补上）。
 
 ### 4.10 config.json（`jz/config.py`）
 `Config.load` 合并 `DEFAULTS`（缺字段自动补默认），`path(key)` 把 `data.*` 相对路径转成绝对路径，`get(key, default)` 取任意字段。新增配置项时，先在 `DEFAULTS` 里加默认值。
+
+### 4.11 图形界面（`jz/ui`）
+`gui.py` 只做引导：确保 config.json 存在 → `Config.load` → `create_server` → 打开浏览器。服务只监听 127.0.0.1，改写 `pipeline.json`，不打印访问日志。
+
+- `server.py`：`ThreadingHTTPServer` + 标准库 JSON API（`/api/state`、`/api/bills`、`/api/usage`、`/api/import`、`/api/run`、`/api/confirm`、`/api/skip`、`/api/undo`、`/api/accept_rest`、`/api/open_output`、`/api/clear_pending`、`/api/shutdown`），静态文件从 `jz/ui/static` 提供；全部业务逻辑复用上面的 `fetch_all / train / classify_bills / append_confirmed / export_by_month / sync_config`，没有第二套实现。
+- `usage.py`：`recent_usage` 读 `confirmed.csv` 聚合「分类/子分类」，按使用次数取常驻项（>5 次）优先、其余按最后使用日期排序，总计 10 个；常驻最多占 7 格（`_PINNED_SLOTS`），保证近期新增习惯也能出现。历史数据里 `chosen` 若写成 `分类/子分类`、`chosen_sub` 为空，会先拆开再统计；子分类如果已经被改到别的分类下（如历史「学习进修/会员充值」，现在「会员充值」属于休闲娱乐），会自动改挂到正确的分类，保证点选时一定合法。
+- `static/app.js`：单页原生 JS，确认页点击「最近使用」chip 即 `POST /api/confirm` 并前进到下一笔；`Enter/S/U` 快捷键。
 
 ---
 
@@ -156,7 +173,8 @@ F:\Project\记账\
 | `data/output/pipeline.json` | fetch | **瞬时**，每次 fetch 覆盖；review 结果同存这里 |
 | `data/output/model.json` | learn | 分类模型（含 report） |
 | `data/output/keywords.json` | learn | 每分类高频关键词，供检查是否学习跑偏 |
-| `data/output/suishouji_YYYYMM.xls` | review 末尾 | 导入随手记的文件 |
+| `data/output/ezbookkeeping_YYYYMM.csv` | review 末尾 | 导入 ezBookkeeping 的文件（默认） |
+| `data/output/suishouji_YYYYMM.xls` | review 末尾 | 导入随手记的文件（`export_format` 为 `xls`/`both`） |
 | `data/output/ocr_cache/` | family_card | OCR 结果缓存，删掉即强制重识别 |
 | `data/history/confirmed.csv` | review | 累计确认样本（训练来源） |
 | `data/inbox/done/` | fetch | 已处理完的输入文件；移回 inbox 可重处理 |
@@ -171,7 +189,7 @@ F:\Project\记账\
 4. **存档后改逻辑 = 旧数据丢失**：`pipeline.json` 每次 `fetch` 覆盖；`inbox` 文件处理后进 `done/`。想重处理一个月份，先把文件移回 `inbox`。
 5. **编码**：支付宝旧导出是 GBK，全部读取都要过 `_decode`/`_read_lines` 的 `utf-8-sig/utf-8/gb18030` 顺序。
 6. **Windows + 中文**：入口和脚本里 `sys.stdout.reconfigure(encoding='utf-8')`；导出 .xls 用 xlwt，别换成 xlsx（随手记模板是 xls）。
-7. **文件占用**：`suishouji_YYYYMM.xls` 若在 Excel 里打开，写文件会 `PermissionError` —— 让用户先关掉 Excel。
+7. **文件占用**：`suishouji_YYYYMM.xls` / `ezbookkeeping_YYYYMM.csv` 若在 Excel 里打开，写文件会 `PermissionError` —— 让用户先关掉 Excel。
 8. **`--month` 归一化**：命令行 `action="append"` 会产生 `["2025-01,2025-02"]` 这种串，处理月份一律用 `_want_months`（勿自行 split 出错）。
 9. **归档条件**：只归档「文件内所有月份都被本次处理」的文件；跨月文件要保留，否则会丢数据。
 10. **新增配置项**：`config.json` + `jz/config.py::DEFAULTS` 两处都要加；新开关记得在 README 提一句。
@@ -197,7 +215,7 @@ python -m unittest discover -s tests
 | 改亲情卡识别 | `family_card.py`（切片参数/缓存键/明细解析） |
 | 改分类算法/子分类默认值 | `labeler.py`、`reviewer.py::_subcategory` |
 | 改确认环节输入/操作 | `reviewer.py::_parse_category_input`/`review` |
-| 改导出列/格式/修复规则 | `xls_export.py`（配合 `template.xls`） |
+| 改导出列/格式/修复规则 | `exporter.py` 选格式，`xls_export.py`（配合 `template.xls`）或 `ezbookkeeping_export.py` |
 | 改训练样本来源/模型结构 | `trainer.py`（`iter_history_samples`/`build_model`） |
 | 改分类同步 | `syncer.py` |
 | 加 CLI 参数 | `run.py::main` + 对应阶段函数签名 |

@@ -22,6 +22,8 @@ env/
 # ---- 编辑器 / 操作系统 ----
 .idea/
 .vscode/
+.omo/
+.openchamber/
 *.swp
 Thumbs.db
 desktop.ini
