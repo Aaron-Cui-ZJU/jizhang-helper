@@ -6,7 +6,8 @@ import unittest
 
 from jz.models import Bill
 from jz.fetch.family_card import parse_family_card_lines, is_family_card_image
-from jz.fetch.base import _apply_family_card, _apply_refunds, _drop_zero_amount
+from jz.fetch.base import (_apply_family_card, _apply_refunds, _dedup_fc_records,
+                           _drop_zero_amount)
 from pathlib import Path
 
 
@@ -37,8 +38,9 @@ OCR_LINES = [
 class TestFamilyCardParse(unittest.TestCase):
     def test_is_family_card_image(self):
         self.assertTrue(is_family_card_image(Path("data/inbox/亲情付202606.jpg")))
+        self.assertTrue(is_family_card_image(Path("data/inbox/26年11月-1.jpg")))
         self.assertFalse(is_family_card_image(Path("data/inbox/alipay.zip")))
-        self.assertFalse(is_family_card_image(Path("data/inbox/其他202606.jpg")))
+        self.assertFalse(is_family_card_image(Path("data/inbox/账单.csv")))
 
     def test_parse_lines(self):
         recs = parse_family_card_lines(OCR_LINES)
@@ -103,6 +105,31 @@ class TestFamilyCardMerge(unittest.TestCase):
         # 全额退款的不加入；其余 3 笔加入
         self.assertEqual(len(out), 3)
         self.assertFalse(any(b.amount <= 0 for b in out))
+
+    def test_partial_refund_net_amount_matches_gross_record(self):
+        # Alipay exported the net amount, so the screenshot refund must not be subtracted twice.
+        bills = [_qq("2026-11-05 15:50:51", 141.03)]
+        recs = [{"month": "2026-11", "day": 5, "hour": 15, "minute": 50,
+                 "amount": 141.10, "refund": 0.07, "full_refund": False,
+                 "merchant": "盒马-福建红肉蜜柚1个装"}]
+        out = _apply_refunds(_apply_family_card(bills, recs))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].merchant, "盒马-福建红肉蜜柚1个装")
+        self.assertAlmostEqual(out[0].amount, 141.03)
+        self.assertAlmostEqual(out[0].refund, 0.0)
+
+    def test_same_transaction_from_two_screenshots_is_merged(self):
+        recs = [
+            {"month": "2026-11", "day": 4, "hour": 17, "minute": 43,
+             "amount": 129.39, "refund": 129.39, "full_refund": True,
+             "merchant": "加绒瑜伽裤无中缝高腰紧身裤保暖丨"},
+            {"month": "2026-11", "day": 4, "hour": 17, "minute": 43,
+             "amount": 129.39, "refund": 129.39, "full_refund": True,
+             "merchant": "加绒瑜伽裤无中缝高腰紧身裤保暖|"},
+        ]
+        merged = _dedup_fc_records(recs)
+        self.assertEqual(len(merged), 1)
+        self.assertIn("加绒瑜伽裤", merged[0]["merchant"])
 
 
 class TestDropZeroAmount(unittest.TestCase):

@@ -38,6 +38,38 @@ def _cfg(root, **extra):
     return Config(root, raw)
 
 
+class TestDuplicateSources(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.inbox = self.root / "data" / "inbox"
+        self.inbox.mkdir(parents=True)
+        (self.root / "data" / "output").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_duplicate_source_files_keep_one_named_family_card_bill(self):
+        from unittest.mock import patch
+
+        csv_text = "\n".join([
+            "支付宝交易记录明细查询",
+            "交易时间,交易分类,交易对方,商品说明,收/支,金额,收/付款方式,交易状态",
+            "2025-01-05 08:12:30,母婴,佳琪,亲情卡,支出,25.50,支付宝,交易成功",
+        ])
+        (self.inbox / "alipay_202501.csv").write_text(csv_text, encoding="utf-8")
+        (self.inbox / "alipay_202501_1.csv").write_text(csv_text, encoding="utf-8")
+        (self.inbox / "shot.jpg").write_bytes(b"not a real image")
+
+        recs = [{"month": "2025-01", "day": 5, "hour": 8, "minute": 12,
+                 "amount": 25.50, "refund": 0.0, "full_refund": False,
+                 "merchant": "宝宝纸尿裤"}]
+        with patch("jz.fetch.base.parse_family_card_image", return_value=recs):
+            bills = fetch_all(_cfg(self.root))
+        self.assertEqual(len(bills), 1)
+        self.assertEqual(bills[0].merchant, "宝宝纸尿裤")
+
+
 class TestArchiveDone(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

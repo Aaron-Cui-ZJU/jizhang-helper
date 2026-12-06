@@ -2,7 +2,7 @@
 """解析支付宝「亲情卡消费记录」长截图，提取具体消费明细。
 
 支付宝账单里的亲情卡记录看不到具体消费内容（只有金额），
-把亲情卡消费记录页的截图放进 data/inbox（文件名含「亲情」），
+把亲情卡消费记录页的截图放进 data/inbox 即可（文件名随意，图片都按亲情卡截图处理），
 这里用离线 OCR 识别出商品名、金额、时间以及退款信息。
 
 依赖（可选）：rapidocr-onnxruntime、pillow。
@@ -27,8 +27,12 @@ _IMAGE_SUFFIX = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
 
 def is_family_card_image(path) -> bool:
-    """文件名含「亲情」的图片视为亲情卡消费记录截图。"""
-    return path.suffix.lower() in _IMAGE_SUFFIX and "亲情" in path.stem
+    """Any supported image in the inbox is a 亲情卡消费记录 screenshot.
+
+    The inbox only accepts images for this purpose, so the file name is not
+    checked: phone screenshots often come out as ``26年11月-1.jpg``.
+    """
+    return path.suffix.lower() in _IMAGE_SUFFIX
 
 
 def _clean_merchant(text: str) -> str:

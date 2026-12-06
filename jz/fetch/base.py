@@ -159,6 +159,31 @@ def _record_to_bill(r: dict):
     )
 
 
+def _match_record(bill_amount: float, rec: dict):
+    """Return 'gross', 'net' or None.
+
+    Alipay may export either the gross amount or the amount already reduced by
+    a partial refund; screenshots always show the gross amount plus the refund.
+    """
+    gross = round(rec["amount"], 2)
+    if abs(gross - bill_amount) < 0.005:
+        return "gross"
+    if abs(round(rec["amount"] - rec["refund"], 2) - bill_amount) < 0.005:
+        return "net"
+    return None
+
+
+def _dedup_fc_records(records: list) -> list:
+    """Merge the same transaction captured in overlapping or duplicated screenshots."""
+    best = {}
+    for rec in records:
+        key = (rec["month"], rec["day"], rec["hour"], rec["minute"],
+               round(rec["amount"], 2))
+        if key not in best or len(rec.get("merchant") or "") > len(best[key].get("merchant") or ""):
+            best[key] = rec
+    return list(best.values())
+
+
 def _apply_family_card(bills: list, records: list) -> list:
     """用亲情卡截图明细补全支付宝亲情卡记录。
 
@@ -179,16 +204,23 @@ def _apply_family_card(bills: list, records: list) -> list:
     for b in qinqin:
         day = int(b.tx_time[8:10]) if len(b.tx_time) >= 10 and b.tx_time[8:10].isdigit() else -1
         amt = round(b.amount, 2)
-        hit = next((i for i, r in enumerate(records)
-                    if not used[i] and r["month"] == b.month
-                    and r["day"] == day and abs(r["amount"] - amt) < 0.005), None)
+        hit = None
+        matched_on = None
+        for i, r in enumerate(records):
+            if used[i] or r["month"] != b.month or r["day"] != day:
+                continue
+            matched_on = _match_record(amt, r)
+            if matched_on:
+                hit = i
+                break
         if hit is None:
             unmatched += 1
             continue
         used[hit] = True
         if records[hit]["merchant"]:
             b.merchant = records[hit]["merchant"]
-        b.refund = max(b.refund, records[hit]["refund"])
+        if matched_on == "gross":
+            b.refund = max(b.refund, records[hit]["refund"])
 
     extra = [b for b in (_record_to_bill(r) for i, r in enumerate(records) if not used[i]) if b]
 
@@ -302,6 +334,10 @@ def fetch_all(cfg) -> list:
         else:
             print(f"跳过 {p.name}: 不是可识别的支付宝/微信账单")
 
+    # Collapse duplicate imports first: family-card matching only renames one
+    # copy, and the final dedupe cannot merge named and unnamed copies.
+    bills = _dedup(bills)
+
     # 亲情卡消费记录截图 -> 补全支付宝里的亲情卡记录
     fc_records = []
     cache_dir = cfg.path("output_dir") / "ocr_cache"
@@ -311,8 +347,10 @@ def fetch_all(cfg) -> list:
             file_months[str(p)] = {r["month"] for r in recs}
             fc_records.extend(recs)
             print(f"解析 {p.name}: 亲情卡明细 {len(recs)} 笔")
+        else:
+            print(f"跳过 {p.name}: 未能从图片识别出亲情卡明细")
     if fc_records:
-        bills = _apply_family_card(bills, fc_records)
+        bills = _apply_family_card(bills, _dedup_fc_records(fc_records))
 
     # 扣除退款（支付宝「成功退款」+ 亲情卡截图退款），全额退款的不计入
     bills = _apply_refunds(bills)
